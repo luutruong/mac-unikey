@@ -53,6 +53,14 @@ struct Word {
     }
 }
 
+/// Direct mode: the smallest edit turning `old` (on screen in `length` UTF-16 units, more when typing over
+/// a selection) into `new`: the range to replace, relative to the word's start, and the text to put there.
+func directEdit(_ old: String, length: Int, _ new: String) -> (range: NSRange, text: String) {
+    let same = zip(old, new).prefix { $0 == $1 }.count
+    let keep = String(old.prefix(same)).utf16.count
+    return (NSRange(location: keep, length: length - keep), String(new.dropFirst(same)))
+}
+
 /// Auto-capitalize a sentence's first letter: after . ! ? and a space ("đi. Về").
 /// Not after Return: new code lines (GoLand) must stay lowercase.
 struct SentenceStart {

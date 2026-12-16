@@ -43,12 +43,18 @@ func check(_ input: String, _ got: String, _ want: String) {
 // (cases are checked through Word below, exactly as the app types them)
 for (input, m, want) in live { check(input, compose(input, method: m), want) }
 
-// Simulates the controller: type `input`, press Delete `n` times, return what's shown.
+// Type `input`, press Delete `n` times, return what's shown.
 func typeThenDelete(_ input: String, _ n: Int, _ m: Method) -> String {
-    var raw = "", literal = false
-    for c in input { raw.append(c); if !literal && isLiteral(raw, method: m) { literal = true } }
-    for _ in 0..<n { (raw, literal) = backspace(raw, literal: literal, method: m) }
-    return literal ? raw : compose(raw, method: m)
+    var w = Word()
+    for c in input { w.type(c, m) }
+    for _ in 0..<n { w.delete(m) }
+    return w.display(m)
+}
+// Direct mode sends only the changed tail; offsets are UTF-16 ("ế" is one unit, the emoji two).
+for (old, len, new, loc, rlen, text) in [("trướ", 4, "trước", 4, 0, "c"), ("ko", 2, "không", 1, 1, "hông"),
+        ("việt", 4, "việ", 3, 1, ""), ("", 5, "a", 0, 5, "a"), ("😀a", 3, "😀ă", 2, 1, "ă")] {
+    let (r, t) = directEdit(old, length: len, new)
+    check("edit \(old)->\(new)", "\(r.location),\(r.length),\(t)", "\(loc),\(rlen),\(text)")
 }
 let deletes: [(String, Int, Method, String)] = [
     ("depends", 1, .telex, "depend"), ("depends", 3, .telex, "depe"), ("depends", 4, .telex, "dep"),

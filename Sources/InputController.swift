@@ -131,21 +131,17 @@ class InputController: IMKInputController {
         afterDelete = false
         // Direct mode: the cursor isn't where we left the word. If the word is still right before it,
         // only our offset was stale: keep typing it. Otherwise (click, other edit) forget the word.
-        if !word.isEmpty, start != NSNotFound, case let at = client.selectedRange().location, at != start + shown {
-            if at != NSNotFound, at >= shown, text(before: at, shown, client) == shownText {
-                logTyping("rebase", client.bundleIdentifier() ?? "?", word.raw, shownText)
-                start = at - shown
-            } else {
-                let id = client.bundleIdentifier() ?? "?"
-                logTyping("reset", id, word.raw, shownText, "at \(at) start \(start)")
-                // Sublime Text: right after a word's first letter the cursor is still where the word began
-                // (the app didn't report the letter we let through). A click elsewhere after a one-letter word
-                // (Telegram: switching chats) is not a miss; counting it put Telegram in marked mode -> shaking.
-                if word.raw.count == 1 && at == start { cursorMisses[id, default: 0] += 1 } else { cursorMisses[id] = 0 }
-                if cursorMisses[id, default: 0] >= 2, markedApps.insert(id).inserted { logTyping("marked", id) }
-                reset()
-                sentence.clear()
-            }
+        if !word.isEmpty, start != NSNotFound, !wordAtCursor(client) {
+            let at = client.selectedRange().location
+            let id = client.bundleIdentifier() ?? "?"
+            logTyping("reset", id, word.raw, shownText, "at \(at) start \(start)")
+            // Sublime Text: right after a word's first letter the cursor is still where the word began
+            // (the app didn't report the letter we let through). A click elsewhere after a one-letter word
+            // (Telegram: switching chats) is not a miss; counting it put Telegram in marked mode -> shaking.
+            if word.raw.count == 1 && at == start { cursorMisses[id, default: 0] += 1 } else { cursorMisses[id] = 0 }
+            if cursorMisses[id, default: 0] >= 2, markedApps.insert(id).inserted { logTyping("marked", id) }
+            reset()
+            sentence.clear()
         }
         if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             sentence.clear(); commit(client); return false
@@ -168,7 +164,9 @@ class InputController: IMKInputController {
         }
         if event.keyCode == 51 { // backspace
             sentence.clear()
+            #if TYPING_LOG
             logTyping("delete", client.bundleIdentifier() ?? "?", word.isEmpty ? deletedText(client) : word.display(method))
+            #endif
             guard !word.isEmpty else { afterDelete = true; return false }
             word.delete(method)
             // Direct mode, Delete just removes the last letter ("việt" -> "việ"): let the app delete it natively.
@@ -228,6 +226,16 @@ class InputController: IMKInputController {
         }
     }
 
+    // Direct mode: is the word still right before the cursor? If only our offset was stale, rebase it.
+    private func wordAtCursor(_ client: IMKTextInput) -> Bool {
+        let at = client.selectedRange().location
+        if at == start + shown { return true }
+        guard at != NSNotFound, at >= shown, text(before: at, shown, client) == shownText else { return false }
+        logTyping("rebase", client.bundleIdentifier() ?? "?", word.raw, shownText)
+        start = at - shown
+        return true
+    }
+
     // Up to `n` UTF-16 units of the document right before `at`.
     private func text(before at: Int, _ n: Int, _ client: IMKTextInput) -> String? {
         client.attributedSubstring(from: NSRange(location: max(0, at - n), length: min(at, n)))?.string
@@ -259,9 +267,8 @@ class InputController: IMKInputController {
     // re-process it each time and typing feels slow.
     private func replaceShown(with s: String, _ client: IMKTextInput) {
         guard s != shownText else { return }
-        let same = zip(shownText, s).prefix { $0 == $1 }.count
-        let keep = String(shownText.prefix(same)).utf16.count
-        client.insertText(String(s.dropFirst(same)), replacementRange: NSRange(location: start + keep, length: shown - keep))
+        let (range, text) = directEdit(shownText, length: shown, s)
+        client.insertText(text, replacementRange: NSRange(location: start + range.location, length: range.length))
         shownText = s
         shown = s.utf16.count
     }
@@ -306,6 +313,8 @@ class InputController: IMKInputController {
     @discardableResult
     private func commit(_ client: IMKTextInput) -> Bool {
         guard !word.isEmpty else { return false }
+        // Switching apps after a click or mouse edit: the word moved, don't write at its old offset.
+        if start != NSNotFound, !wordAtCursor(client) { reset(); return false }
         var final = word.commit(method)
         logTyping("word", client.bundleIdentifier() ?? "?", method.rawValue, word.raw, final)
         if macrosOn { final = Macros.expand(final, Macros.table) ?? final }
